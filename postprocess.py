@@ -484,12 +484,29 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     client = ArcGISClient()
     try:
+        catalogue = None
         if args.fetch_catalogue:
-            catalogue = client.get(CATALOGUE_URL)
-        else:
+            try:
+                catalogue = client.get(CATALOGUE_URL)
+                # Validate that we got a non-empty services list
+                if not isinstance(catalogue.get("services"), list) or not catalogue.get("services"):
+                    LOG.warning("Fetched catalogue has empty services list; falling back to cached catalogue")
+                    catalogue = None
+            except Exception as e:
+                LOG.warning(f"Failed to fetch catalogue from ArcGIS API: {e}; falling back to cached catalogue")
+                catalogue = None
+        
+        if catalogue is None:
+            if not args.catalogue.exists():
+                raise PipelineError(
+                    f"Cached catalogue not found at {args.catalogue} and catalogue fetch failed or was disabled. "
+                    "Cannot proceed without a valid services catalogue."
+                )
             catalogue = json.loads(args.catalogue.read_text())
+            LOG.info(f"Using cached catalogue from {args.catalogue}")
+        
         services = select_services(catalogue, args.service)
-        if args.fetch_catalogue:
+        if args.fetch_catalogue and catalogue is not None:
             atomic_json(args.catalogue, catalogue)
         return refresh(
             client, services, args.output_dir, args.manifest,
